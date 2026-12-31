@@ -52,7 +52,8 @@ Path semantics:
 - Non-glob paths are treated as subpath roots.
 - Globs using `*`, `?`, and `**` are honored exactly by the in-process file-tool policy. For example, `src/**/*.ts` allows matching TypeScript files but does not allow `src/other.txt`. Square brackets are literal path characters, not glob syntax.
 - Seatbelt itself does not understand globs; glob paths are omitted from the OS profile. Use non-glob readable/writable roots for OS-enforced bash access, and globs mainly to narrow or deny built-in file-tool access.
-- Guarded file tools (`read`, `grep`, `find`, `ls`, `write`, `edit`) are blocked when their `path` input is missing, empty, or not a string. Write paths containing symbolic links are also rejected, except canonical platform aliases needed to reach a configured root (for example, macOS `/var` → `/private/var`). This is a preflight check and cannot eliminate races with later filesystem changes.
+- `read`, `write`, and `edit` require `path`. When `ls`, `find`, or `grep` omits `path`, the guard checks the current working directory against the read policy. All six tools reject explicit paths that are blank or not strings.
+- Write paths containing symbolic links are also rejected, except canonical platform aliases needed to reach a configured root (for example, macOS `/var` → `/private/var`). This is a preflight check and cannot eliminate races with later filesystem changes.
 
 ## Commands
 
