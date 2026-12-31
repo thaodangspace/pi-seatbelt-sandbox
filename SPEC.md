@@ -23,7 +23,7 @@ auditing that design against the real Pi API and its official
    `sandbox-exec` integration tests (§6, §11).
 2. **Enforce the file-tool policy via `pi.on("tool_call", …)` interception**,
    not by re-registering `read`/`write`/`edit`/`grep`/`find`/`ls`. All six file
-   tools expose a uniform `path` input field, and `ToolCallEventResult` supports
+   tools accept a `path` input field, and `ToolCallEventResult` supports
    `{ block, reason }`. One handler covers all of them, reimplements nothing, and
    cannot be bypassed by the tools it guards.
 
@@ -481,18 +481,21 @@ assertCanWrite(path, policy): denyWrite match → block; not in any writable →
 ### 8.3 tool_call handler (the whole Layer B)
 
 ```ts
-const READERS = new Set(["read", "grep", "find", "ls"]);
+const CWD_DEFAULT_READERS = new Set(["grep", "find", "ls"]);
+const READERS = new Set(["read", ...CWD_DEFAULT_READERS]);
 const WRITERS = new Set(["write", "edit"]);
 
-pi.on("tool_call", (event) => {
-  if (!active) return;
+pi.on("tool_call", (event, ctx) => {
   const name = event.toolName;
-  const target = (event.input as { path?: string }).path;   // all six use `path`
-  if (!target) return;                                       // nothing to check
+  if (!active || (!READERS.has(name) && !WRITERS.has(name))) return;
   try {
+    const input = event.input as { path?: unknown };
+    const target = CWD_DEFAULT_READERS.has(name) && !("path" in input) ? ctx.cwd : input.path;
+    if (typeof target !== "string" || !target.trim()) {
+      throw new Error(`seatbelt policy blocked ${name}: missing or invalid path`);
+    }
     if (READERS.has(name)) assertCanRead(target, policy);
-    else if (WRITERS.has(name)) assertCanWrite(target, policy);
-    else return;                                             // bash/custom: Layer A handles
+    else assertCanWrite(target, policy);
   } catch (e) {
     return { block: true, reason: (e as Error).message };
   }
@@ -503,8 +506,8 @@ Notes:
 - Verified: `ToolCallEventResult = { block?: boolean; reason?: string }` and the
   contract is "to modify arguments, mutate `event.input` in place." We only ever
   block here; we don't mutate.
-- Verified: `read`/`write`/`edit`/`grep`/`find`/`ls` inputs all carry a `path`
-  field (read/write/edit also have others we don't need for path policy).
+- `read`/`write`/`edit` require `path`. Only `grep`/`find`/`ls` default an omitted
+  `path` to the call's working directory, which must pass the read policy.
 - `edit`/`write` create files → §8.1 canonicalization is what makes write checks
   correct for non-existent targets.
 - `bash` tool_call is intentionally **not** path-checked here — Layer A (Seatbelt)

@@ -2,7 +2,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { sanitizeForDisplay } from "./grants.ts";
 import { assertCanRead, assertCanWrite, type PathPolicy } from "./policy.ts";
 
-const READERS = new Set(["read", "grep", "find", "ls"]);
+const CWD_DEFAULT_READERS = new Set(["grep", "find", "ls"]);
+const READERS = new Set(["read", ...CWD_DEFAULT_READERS]);
 const WRITERS = new Set(["write", "edit"]);
 
 /** Only the outside-roots block teaches the agent how to ask (FR11). */
@@ -15,7 +16,7 @@ export interface ToolGuardState {
 }
 
 export function registerToolGuard(pi: ExtensionAPI, state: ToolGuardState): void {
-  pi.on("tool_call", (event) => {
+  pi.on("tool_call", (event, ctx) => {
     if (!state.isActive()) return;
 
     const mode = READERS.has(event.toolName) ? "read" : WRITERS.has(event.toolName) ? "write" : undefined;
@@ -23,7 +24,8 @@ export function registerToolGuard(pi: ExtensionAPI, state: ToolGuardState): void
 
     try {
       const policy = requirePolicy(state);
-      const target = (event.input as { path?: unknown }).path;
+      const input = event.input as { path?: unknown };
+      const target = CWD_DEFAULT_READERS.has(event.toolName) && !("path" in input) ? ctx.cwd : input.path;
       if (typeof target !== "string" || target.trim().length === 0) {
         throw new Error(`seatbelt policy blocked ${event.toolName}: missing or invalid path`);
       }

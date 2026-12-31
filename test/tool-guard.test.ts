@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { buildPolicy, type PathPolicy } from "../src/policy.ts";
 import { registerToolGuard, type ToolGuardState } from "../src/tool-guard.ts";
 
-type ToolCallHandler = (event: { toolName: string; input: unknown }) => unknown;
+type ToolCallHandler = (event: { toolName: string; input: unknown }, ctx?: { cwd: string }) => unknown;
 
 function captureGuard(state: ToolGuardState): ToolCallHandler {
   let handler: ToolCallHandler | undefined;
@@ -38,11 +38,37 @@ describe("tool guard", () => {
     expect(guard({ toolName: "custom", input: { path: 123 } })).toBeUndefined();
   });
 
-  it.each(["read", "grep", "find", "ls", "write", "edit"])("blocks %s when path is missing or invalid", (toolName) => {
-    const guard = captureGuard({ isActive: () => true, getPolicy: testPolicy });
+  it.each([
+    { toolName: "ls", input: {} },
+    { toolName: "find", input: { pattern: "draft.txt" } },
+    { toolName: "grep", input: { pattern: "edited" } },
+  ])("checks the call's cwd when $toolName omits path", (event) => {
+    const policy = testPolicy();
+    const guard = captureGuard({ isActive: () => true, getPolicy: () => policy });
 
-    for (const input of [{}, { path: "" }, { path: "   " }, { path: null }, { path: 123 }, { path: ["x"] }]) {
-      expect(guard({ toolName, input })).toMatchObject({
+    expect(guard(event, { cwd: policy.cwd })).toBeUndefined();
+    expect(guard(event, { cwd: join(policy.cwd, "secret") })).toMatchObject({ block: true, reason: expect.stringMatching(/denied by/) });
+    expect(guard(event, { cwd: tmpdir() })).toMatchObject({ block: true, reason: expect.stringMatching(/outside allowed roots/) });
+
+    const explicit = { ...event, input: { ...event.input, path: "secret" } };
+    expect(guard(explicit, { cwd: policy.cwd })).toMatchObject({ block: true, reason: expect.stringMatching(/denied by/) });
+  });
+
+  it.each(["read", "write", "edit"])("blocks %s when path is missing", (toolName) => {
+    const policy = testPolicy();
+    const guard = captureGuard({ isActive: () => true, getPolicy: () => policy });
+    expect(guard({ toolName, input: {} }, { cwd: policy.cwd })).toMatchObject({
+      block: true,
+      reason: expect.stringMatching(/missing or invalid path/),
+    });
+  });
+
+  it.each(["read", "grep", "find", "ls", "write", "edit"])("blocks %s when an explicit path is invalid", (toolName) => {
+    const policy = testPolicy();
+    const guard = captureGuard({ isActive: () => true, getPolicy: () => policy });
+
+    for (const path of ["", "   ", null, undefined, 123, ["x"]]) {
+      expect(guard({ toolName, input: { path } }, { cwd: policy.cwd })).toMatchObject({
         block: true,
         reason: expect.stringMatching(/missing or invalid path/),
       });
